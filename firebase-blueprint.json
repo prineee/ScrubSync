@@ -1,0 +1,111 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Stores user information and their role in the system.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "role": { "type": "string", "enum": ["user", "vendor", "admin"] },
+        "avatar": { "type": "string" },
+        "currentLocation": {
+          "type": "object",
+          "properties": {
+            "latitude": { "type": "number" },
+            "longitude": { "type": "number" },
+            "timestamp": { "type": "string", "format": "date-time" }
+          }
+        }
+      },
+      "required": ["uid", "name", "email", "role"]
+    },
+    "ScrapListing": {
+      "title": "Scrap Listing",
+      "description": "A listing of scrap items uploaded by a user for bidding.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "creatorId": { "type": "string" },
+        "imageUrl": { "type": "string" },
+        "initialPrice": { "type": "number" },
+        "description": { "type": "string" },
+        "paymentStatus": { "type": "string", "enum": ["unpaid", "pending", "paid"] },
+        "paymentAmount": { "type": "number" },
+        "aiAnalysis": {
+          "type": "object",
+          "properties": {
+            "type": { "type": "string" },
+            "weight": { "type": "string" },
+            "estimatedValue": { "type": "number" },
+            "confidence": { "type": "number" }
+          }
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "bidding", "accepted", "picked_up", "completed"]
+        },
+        "vendorId": { "type": "string" },
+        "location": {
+          "type": "object",
+          "properties": {
+            "lat": { "type": "number" },
+            "lng": { "type": "number" },
+            "address": { "type": "string" }
+          }
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["creatorId", "imageUrl", "initialPrice", "status", "location"]
+    },
+    "Bid": {
+      "title": "Bid",
+      "description": "A bid placed by a vendor on a scrap listing.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "listingId": { "type": "string" },
+        "vendorId": { "type": "string" },
+        "vendorName": { "type": "string" },
+        "amount": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["listingId", "vendorId", "amount", "status"]
+    },
+    "Rating": {
+      "title": "Rating",
+      "description": "Rating given by a user to a vendor for a completed listing.",
+      "type": "object",
+      "properties": {
+        "listingId": { "type": "string" },
+        "raterId": { "type": "string" },
+        "vendorId": { "type": "string" },
+        "score": { "type": "number" },
+        "comment": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["listingId", "raterId", "vendorId", "score"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "User profiles and real-time location."
+    },
+    "/listings/{listingId}": {
+      "schema": "ScrapListing",
+      "description": "Main collection for scrap items."
+    },
+    "/listings/{listingId}/bids/{bidId}": {
+      "schema": "Bid",
+      "description": "Bids for a specific listing."
+    },
+    "/ratings/{ratingId}": {
+      "schema": "Rating",
+      "description": "Vendor ratings and reviews."
+    }
+  }
+}

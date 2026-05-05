@@ -1,0 +1,184 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Functions ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function getUserData(userId) {
+      return get(/databases/$(database)/documents/users/$(userId)).data;
+    }
+
+    function isRole(role) {
+      return isSignedIn() && (getUserData(request.auth.uid).role == role || isAdmin());
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        request.auth.token.email == 'prineee@gmail.com' ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin')
+      );
+    }
+
+    // --- User Profiles ---
+    match /users/{userId} {
+      allow get: if isSignedIn();
+      allow list: if isAdmin();
+
+      function isValidUser(data) {
+        return data.uid == request.auth.uid 
+          && data.name is string && data.name.size() <= 100
+          && data.email is string && data.email.size() <= 255
+          && data.role in ['user', 'vendor', 'admin']
+          && (data.avatar == null || (data.avatar is string && data.avatar.size() <= 1000000))
+          && data.keys().hasAll(['uid', 'name', 'email', 'role'])
+          && data.keys().size() >= 4;
+      }
+
+      allow create: if isOwner(userId) && isEmailVerified() && isValidUser(incoming());
+      
+      allow update: if (isOwner(userId) || isAdmin()) && (
+        // Action: Update Profile
+        (incoming().diff(existing()).affectedKeys().hasOnly(['name', 'avatar', 'role']) && (isOwner(userId) || isAdmin())) ||
+        // Action: Update Location
+        (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['currentLocation']) 
+          && incoming().currentLocation.latitude is number 
+          && incoming().currentLocation.longitude is number)
+      );
+
+      allow delete: if isAdmin();
+    }
+
+    // --- Scrap Listings ---
+    match /listings/{listingId} {
+      function isValidListing(data) {
+        return data.creatorId == request.auth.uid
+          && data.imageUrl is string && data.imageUrl.size() <= 1000000
+          && data.initialPrice is number && data.initialPrice >= 0
+          && data.status in ['pending', 'bidding', 'accepted', 'on_the_way', 'picked_up', 'completed', 'cancelled']
+          && data.location.lat is number && data.location.lng is number
+          && data.keys().hasAll(['creatorId', 'imageUrl', 'initialPrice', 'status', 'location'])
+          && data.keys().size() >= 5;
+      }
+
+      allow get: if isSignedIn();
+      allow list: if isSignedIn(); // Allow all signed in for global view or filtered
+
+      allow create: if isSignedIn() && isEmailVerified() && isValidListing(incoming());
+
+      allow update: if (isSignedIn()) && (
+        isAdmin() ||
+        // Action: Start Bidding (Any vendor can move pending to bidding)
+        (isRole('vendor') && existing().status in ['pending', 'bidding'] && incoming().status == 'bidding' && 
+         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+        
+        // Action: Assign Vendor (Owner accepts bid)
+        (isOwner(existing().creatorId) && 
+         incoming().diff(existing()).affectedKeys().hasOnly(['vendorId', 'status', 'updatedAt']) &&
+         incoming().status == 'accepted' &&
+         isValidId(incoming().vendorId)) ||
+        
+        // Action: Cancel Deal (Owner)
+        (isOwner(existing().creatorId) &&
+         existing().status in ['accepted', 'on_the_way'] &&
+         incoming().status == 'cancelled' &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancellationReason', 'updatedAt'])) ||
+
+        // Action: Update Tracker (Vendor)
+        (existing().vendorId == request.auth.uid &&
+         incoming().status == existing().status &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['vendorLocation'])) ||
+
+        // Action: Transition Status (Vendor updates)
+        (existing().vendorId == request.auth.uid &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'paymentStatus', 'paymentAmount'])) ||
+
+        // Action: Finalize
+        (isOwner(existing().creatorId) &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'paymentStatus']))
+      );
+
+      allow delete: if isAdmin() || (isOwner(existing().creatorId) && existing().status in ['pending', 'bidding']);
+    }
+
+    // --- Bids ---
+    match /{path=**}/bids/{bidId} {
+      function isValidBid(data) {
+        return data.listingId is string
+          && data.vendorId == request.auth.uid
+          && data.amount is number && data.amount > 0
+          && data.status in ['pending', 'accepted', 'rejected']
+          && data.keys().hasAll(['listingId', 'vendorId', 'amount', 'status'])
+          && data.keys().size() >= 4;
+      }
+
+      allow read: if isSignedIn() && (
+        isAdmin() ||
+        isOwner(resource.data.vendorId) ||
+        isOwner(get(/databases/$(database)/documents/listings/$(resource.data.listingId)).data.creatorId)
+      );
+
+      allow create: if isRole('vendor') && isEmailVerified() && isValidBid(incoming());
+
+      allow update: if isSignedIn() && (
+        isAdmin() ||
+        // Action: Accept/Reject Bid (Owner only)
+        (isOwner(get(/databases/$(database)/documents/listings/$(resource.data.listingId)).data.creatorId) &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['status']) &&
+         incoming().status in ['accepted', 'rejected']) ||
+        
+        // Action: Update Amount (Vendor only if still pending)
+        (isOwner(existing().vendorId) &&
+         incoming().diff(existing()).affectedKeys().hasOnly(['amount', 'updatedAt']) &&
+         existing().status == 'pending' &&
+         incoming().amount > 0)
+      );
+    }
+
+    // --- Ratings ---
+    match /ratings/{listingId} {
+      function isValidRating(data) {
+        return data.listingId == listingId
+          && data.raterId == request.auth.uid
+          && data.score is number && data.score >= 1 && data.score <= 5
+          && data.keys().hasAll(['listingId', 'raterId', 'vendorId', 'score'])
+          && data.keys().size() >= 4;
+      }
+      
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isEmailVerified() && isValidRating(incoming()) &&
+        get(/databases/$(database)/documents/listings/$(listingId)).data.creatorId == request.auth.uid &&
+        get(/databases/$(database)/documents/listings/$(listingId)).data.status == 'completed' &&
+        incoming().vendorId == get(/databases/$(database)/documents/listings/$(listingId)).data.vendorId;
+
+      allow update, delete: if isAdmin();
+    }
+  }
+}

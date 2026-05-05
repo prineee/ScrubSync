@@ -1,0 +1,8 @@
+{
+  "name": "ScrapSync",
+  "description": "An elegant slate-dark scrap marketplace for users to sell scrap with AI analysis and live vendor bidding/tracking.",
+  "requestFramePermissions": [
+    "camera",
+    "geolocation"
+  ]
+}

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>My Google AI Studio App</title>
+    <script>
+      // Global fix for "Cannot set property fetch of #<Window> which has only a getter"
+      // Some libraries try to polyfill fetch by assignment. We wrap it in a safe setter.
+      (function() {
+        try {
+          const originalFetch = window.fetch;
+          if (originalFetch) {
+            Object.defineProperty(window, 'fetch', {
+              get: function() { return originalFetch; },
+              set: function(v) { console.warn('Blocked attempt to overwrite window.fetch'); },
+              configurable: true
+            });
+            if (typeof globalThis !== 'undefined') {
+              Object.defineProperty(globalThis, 'fetch', {
+                get: function() { return originalFetch; },
+                set: function(v) { console.warn('Blocked attempt to overwrite globalThis.fetch'); },
+                configurable: true
+              });
+            }
+          }
+        } catch (e) {
+          console.error('Failed to protect fetch:', e);
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+
